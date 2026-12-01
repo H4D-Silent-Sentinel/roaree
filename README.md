@@ -1,6 +1,6 @@
 # ROAREE
 
-Remote Observation, Autonomous Recognition, and Event Evaluation. Command and control (C2) software for Silent Sentinel.
+ROAREE (Remote Observation, Autonomous Recognition, and Event Evaluation), is the command and control (C2) software for Silent Sentinel.
 
 ROAREE ingests reports from the acoustic node network, Visual-Tracker cameras, radar and the tango hand controller, fuses them into tracks, and returns cues and status to the sensors. Fusion (packet ingest, acoustic localization, Kalman tracker, map, CoT output) is provided by the `cuas` package from [sentinel](https://github.com/H4D-Silent-Sentinel/sentinel).
 
