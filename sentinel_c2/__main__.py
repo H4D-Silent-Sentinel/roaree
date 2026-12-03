@@ -20,7 +20,7 @@ def cmd_run(a):
     hub = Hub(site, a.serial, a.tracker, a.visual_port, a.cue_port,
               broadcast=None if a.no_broadcast else a.broadcast, hints_enabled=not a.no_hints,
               radar_port=None if a.no_radar else a.radar_port,
-              operator_port=None if a.no_operator else a.operator_port)
+              operator_port=None if a.no_operator else a.operator_port, record_path=a.record)
     if a.map:
         from cuas.__main__ import _outputs
         _outputs(SimpleNamespace(map=a.map, map_port=a.map_port, cot=None), hub.base)
@@ -84,6 +84,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="sentinel_c2", description=__doc__.splitlines()[0],
                                  epilog="`python -m sentinel_c2 ports` lists serial ports.")
     ap.add_argument("--site", required=True, help="sentinel site file (node + camera positions)")
+    ap.add_argument("--record", metavar="FILE", help="record sensor reports, follower status and cues to a new JSONL file")
     ap.add_argument("--serial", help="base receiver ESP32 port; omit to run trackers-only")
     ap.add_argument("--tracker", action="append", help="Visual-Tracker IP (repeatable; also auto-learned)")
     ap.add_argument("--visual-port", type=int, default=47010)

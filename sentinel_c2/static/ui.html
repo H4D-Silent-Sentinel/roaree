@@ -155,11 +155,14 @@ function renderTracks(tracks) {
   $('tracks').innerHTML = tracks.map(t => {
     const who = t.seen_by.length ? t.seen_by.join(' + ') : `nobody right now (last seen ${t.last_s.toFixed(0)} s ago, estimating)`;
     const move = t.heading ? `moving <b>${t.heading}</b> at <b>${t.speed_mps.toFixed(0)} m/s</b>` : 'hovering';
+    const ages = Object.entries(t.sensor_ages_s || {}).map(([sensor, age]) =>
+      age == null ? sensor + ' unavailable' : sensor + ' ' + age.toFixed(1) + ' s ago').join(' · ');
     const tag = !t.confirmed ? 'possible' : t.fresh ? 'tracked' : 'lost contact';
     return `<div class="track ${t.confirmed && t.fresh ? 'confirmed' : ''}${t.selected ? ' selected' : ''}" style="${t.confirmed && !t.fresh ? 'opacity:.7' : ''}">
       <div class="head"><span>Drone ${t.id}${t.label ? ' · ' + esc(t.label) : ''}</span>
         <span class="tag">${tag}</span></div>
       <div class="line">Seen by <b>${esc(who)}</b></div>
+      <div class="line">${esc(ages)}</div>
       <div class="line">Position within <b>±${t.sigma_m.toFixed(0)} m</b>, ${move}</div>
       ${t.f0 ? `<div class="line">Rotor sound ${t.f0.toFixed(0)} Hz</div>` : ''}</div>`;
   }).join('');
