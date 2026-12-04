@@ -68,7 +68,7 @@ def test_confirmed_drone_shows_where_fusion_puts_it():
     site = hub.base.site
     e, n = site.frame.to_en(float(pt.get("lat")), float(pt.get("lon")))
     assert abs(e - DRONE_E) < 15 and abs(n - DRONE_N) < 15, (e, n)
-    assert ev.find("detail/contact").get("callsign").startswith("UAS ")
+    assert ev.find("detail/contact").get("callsign").startswith("UAS-001")
     assert ev.get("how") == "m-f"
     assert "camera post-1" in ev.find("detail/remarks").text
     assert float(pt.get("hae")) == 9999999.0  # no ground height given: altitude "unknown", not wrong
@@ -130,7 +130,7 @@ def test_what_is_sent_each_cycle():
     gw.tick(1020.6)
     chats = by_type(out.msgs, "b-t-f")
     assert len(by_type(out.msgs, "a-u-A")) == 1 and len(chats) == 1
-    assert chats[0].find("detail/remarks").text.startswith("DRONE TRACKED: UAS ")
+    assert chats[0].find("detail/remarks").text.startswith("DRONE TRACKED: UAS-001")
     out.msgs.clear()
     gw.tick(1021.0)
     assert len(by_type(out.msgs, "a-u-A")) == 1 and not by_type(out.msgs, "b-t-f")  # alert once, track every cycle

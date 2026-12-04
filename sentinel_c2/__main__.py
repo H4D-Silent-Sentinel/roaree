@@ -21,7 +21,8 @@ def cmd_run(a):
     hub = Hub(site, a.serial, a.tracker, a.visual_port, a.cue_port,
               broadcast=None if a.no_broadcast else a.broadcast, hints_enabled=not a.no_hints,
               radar_port=None if a.no_radar else a.radar_port,
-              operator_port=None if a.no_operator else a.operator_port, record_path=a.record)
+              operator_port=None if a.no_operator else a.operator_port, record_path=a.record,
+              designations_state=None if a.designations_file == "none" else a.designations_file)
     if a.map:
         from cuas.__main__ import _outputs
         _outputs(SimpleNamespace(map=a.map, map_port=a.map_port, cot=None), hub.base)
@@ -40,7 +41,7 @@ def cmd_run(a):
         st, snap = out["status"], out["snap"]
         peers = hub.trackers.check_health()
         trk = ", ".join(f"{p.src}{'' if p.up else '(DOWN)'}" for p in peers) or "none yet"
-        tracks = " | ".join(f"T{t['id']} ±{t['sigma_m']:.0f}m {'/'.join(t['sources'])}"
+        tracks = " | ".join(f"{t.get('designation') or 'T' + str(t['id'])} ±{t['sigma_m']:.0f}m {'/'.join(t['sources'])}"
                             for t in snap if t["confirmed"]) or "no tracks"
         rad = ", ".join(f"{k}{'' if up else '(DOWN)'}" for k, up in st["radars"].items()) or "none"
         print(f"{time.strftime('%H:%M:%S')} esp32 {st['esp32']} nodes {st['nodes_online']}/{st['nodes_total']} "
@@ -171,6 +172,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="sentinel_c2", description=__doc__.splitlines()[0],
                                  epilog="`python -m sentinel_c2 ports` lists serial ports.")
     ap.add_argument("--site", required=True, help="sentinel site file (node + camera positions)")
+    ap.add_argument("--designations-file", default="~/.roaree/designations.json", metavar="FILE",
+                    help="keeps the day's UAS-### count across restarts ('none' to start at UAS-001 each run)")
     ap.add_argument("--record", metavar="FILE", help="record sensor reports, follower status and cues to a new JSONL file")
     ap.add_argument("--serial", help="base receiver ESP32 port; omit to run trackers-only")
     ap.add_argument("--tracker", action="append", help="Visual-Tracker IP (repeatable; also auto-learned)")

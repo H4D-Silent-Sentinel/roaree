@@ -130,7 +130,7 @@ class Picture:
         self.current: dict[str, Item] = {}
         self._sent_at: dict[str, float] = {}
         self._sent_key: dict[str, tuple] = {}
-        self._announced: dict[int, str] = {}  # track id -> "tracked" | "lost"
+        self._announced: dict[str, str] = {}  # designation -> "tracked" | "lost" | "dropped"
 
     def _hae(self, agl: float | None) -> float:
         if self.cfg.ground_hae_m is None or agl is None:
@@ -187,24 +187,29 @@ class Picture:
         for t in s["tracks"]:
             if not t["confirmed"]:
                 continue
-            live_ids.add(t["id"])
+            key = t.get("designation") or f"track-{t['id']}"  # the marker follows the drone, not the tracker's number
+            live_ids.add(key)
             lat, lon = site.frame.to_ll(t["e"], t["n"])
-            name = f"UAS {t['id']}" + (f" · {t['label']}" if t.get("label") else "")
+            name = (t.get("designation") or f"UAS (track {t['id']})") + (f" · {t['label']}" if t.get("label") else "")
             f = fused.get(t["id"], {})
             agl = f.get("alt_m", getattr(site, "drone_alt_m", None))
             seen = " + ".join(t["seen_by"]) if t["seen_by"] else "no sensor right now (estimating)"
             if not t["fresh"]:
                 name += " (LOST)"
             rem = [f"Seen by {seen}.", f"Position ±{t['sigma_m']:.0f} m."]
+            if t.get("first_seen_text"):
+                rem.insert(0, f"First seen {t['first_seen_text']}" + (f", reacquired {t['reacquired']}x." if t.get("reacquired") else "."))
             if agl is not None:
                 rem.append(f"Altitude ~{agl:.0f} m above ground.")
             if t.get("f0"):
                 rem.append(f"Rotor {t['f0']:.0f} Hz.")
             if not t["fresh"]:
                 rem.append(f"Last seen {t['last_s']:.0f} s ago; this is the last estimate.")
+            if t.get("timeline"):
+                rem.append("Timeline: " + " | ".join(f"{e['time']} {e['text']}" for e in t["timeline"][-6:]))
             moving = t["speed_mps"] >= 0.5 and "ve" in f
             course = math.degrees(math.atan2(f["ve"], f["vn"])) % 360 if moving else None
-            uid = f"{cfg.prefix}-uas-{t['id']}"
+            uid = f"{cfg.prefix}-uas-{key.lower()}"
             items[uid] = Item(uid, event(uid, UAS[cfg.affiliation], lat, lon, now=now,
                                          stale_s=cfg.track_stale_s, how="m-f", hae=self._hae(agl),
                                          ce=max(2 * t["sigma_m"], 1.0), le=30.0 if agl is not None else 9999999.0,
@@ -212,12 +217,15 @@ class Picture:
                                          speed=t["speed_mps"] if course is not None else None), "track")
             if cfg.chat:
                 state = "tracked" if t["fresh"] else "lost"
-                if self._announced.get(t["id"]) != state and not (state == "lost" and t["id"] not in self._announced):
-                    self._announced[t["id"]] = state
+                before = self._announced.get(key)
+                if before != state and not (state == "lost" and before is None):
+                    self._announced[key] = state
+                    if state == "tracked" and before in ("lost", "dropped"):
+                        state = "regained" if before == "lost" else "reacquired"
                     chats.append(chat_event(self.c2_uid, "ROAREE", _alert(t, s, state), lat, lon, now=now))
-        for tid in list(self._announced):
-            if tid not in live_ids:
-                del self._announced[tid]
+        for key in list(self._announced):
+            if key not in live_ids:  # dropped: remembered, so a comeback reads as reacquired
+                self._announced[key] = "dropped"
         return items, chats
 
     def step(self, now: float) -> list[bytes]:
@@ -242,13 +250,18 @@ class Picture:
 
 
 def _alert(t: dict, s: dict, state: str) -> str:
-    name = f"UAS {t['id']}" + (f" ({t['label']})" if t.get("label") else "")
+    name = (t.get("designation") or f"UAS (track {t['id']})") + (f" ({t['label']})" if t.get("label") else "")
+    by = " + ".join(t["seen_by"]) or "fused estimate"
+    if state == "regained":
+        return f"CONTACT REGAINED: {name}, seen by {by}."
+    if state == "reacquired":
+        last = t["timeline"][-1]["text"] if t.get("timeline") else "Reacquired."
+        return f"DRONE REACQUIRED: {name}. {last}"
     if state == "lost":
         return f"DRONE LOST: {name}, no sensor for {t['last_s']:.0f} s. Last estimate on the map."
     near = s.get("proximity")
     where = f", {near['dist_m']:.0f} m from node {near['node']}" if near and near.get("track") == t["id"] else ""
     move = f", moving {t['heading']} at {t['speed_mps']:.0f} m/s" if t.get("heading") else ", hovering"
-    by = " + ".join(t["seen_by"]) or "fused estimate"
     return f"DRONE TRACKED: {name}{where}{move}. Seen by {by}."
 
 

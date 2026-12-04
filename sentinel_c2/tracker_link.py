@@ -155,8 +155,13 @@ class TrackerLink:
                 continue
             self._last_cue[tr["id"]] = now
             cue = make_cue(tr, self.base.site.frame, now)
+            extra = {}
             if selected is not None and tr["id"] == selected:
-                cue = json.dumps({**json.loads(cue), "selected": True}, separators=(",", ":")).encode()
+                extra["selected"] = True
+            if tr.get("designation"):
+                extra["designation"] = tr["designation"]  # the operator's name for it, e.g. UAS-007
+            if extra:
+                cue = json.dumps({**json.loads(cue), **extra}, separators=(",", ":")).encode()
             if self.record:
                 self.record("cue", json.loads(cue), now)
             n += self._send(cue, ips)

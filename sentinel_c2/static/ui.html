@@ -79,6 +79,10 @@
   .track .line b { color: var(--fg); font-weight: 500; }
   .empty { color: var(--muted); padding: 4px 0; }
   #events { max-height: 340px; overflow-y: auto; }
+  details.tl { margin-top: 6px; font-size: 12px; color: var(--muted); }
+  details.tl summary { cursor: pointer; }
+  .tle { display: grid; grid-template-columns: 62px 1fr; gap: 8px; padding: 2px 0; }
+  .tle .time { font-family: ui-monospace, Menlo, monospace; }
   .ev { display: grid; grid-template-columns: 62px 1fr; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
   .ev .time { color: var(--muted); font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
   .ev.alert .text { color: var(--alert); } .ev.warn .text { color: var(--down); } .ev.ok .text { color: var(--ok); }
@@ -155,6 +159,12 @@ function renderSensors(list) {
   $('sensors').innerHTML = html;
 }
 
+const openCards = new Set();  // timelines the operator opened stay open across updates
+document.addEventListener('toggle', e => {
+  const d = e.target.closest && e.target.closest('details.tl');
+  if (d) d.open ? openCards.add(d.dataset.d) : openCards.delete(d.dataset.d);
+}, true);
+
 function renderTracks(tracks) {
   if (!tracks.length) { $('tracks').innerHTML = '<div class="empty">No drones right now.</div>'; return; }
   $('tracks').innerHTML = tracks.map(t => {
@@ -164,12 +174,17 @@ function renderTracks(tracks) {
       age == null ? sensor + ' unavailable' : sensor + ' ' + age.toFixed(1) + ' s ago').join(' · ');
     const tag = !t.confirmed ? 'possible' : t.fresh ? 'tracked' : 'lost contact';
     return `<div class="track ${t.confirmed && t.fresh ? 'confirmed' : ''}${t.selected ? ' selected' : ''}" style="${t.confirmed && !t.fresh ? 'opacity:.7' : ''}">
-      <div class="head"><span>Drone ${t.id}${t.label ? ' · ' + esc(t.label) : ''}</span>
+      <div class="head"><span>${esc(t.name)}${t.label ? ' · ' + esc(t.label) : ''}</span>
         <span class="tag">${tag}</span></div>
+      ${t.first_seen_text ? `<div class="line">First seen ${esc(t.first_seen_text)}${t.reacquired ? ` · reacquired ${t.reacquired}×` : ''}</div>` : ''}
       <div class="line">Seen by <b>${esc(who)}</b></div>
       <div class="line">${esc(ages)}</div>
       <div class="line">Position within <b>±${t.sigma_m.toFixed(0)} m</b>, ${move}</div>
-      ${t.f0 ? `<div class="line">Rotor sound ${t.f0.toFixed(0)} Hz</div>` : ''}</div>`;
+      ${t.f0 ? `<div class="line">Rotor sound ${t.f0.toFixed(0)} Hz</div>` : ''}
+      ${t.timeline && t.timeline.length ? `<details class="tl"${openCards.has(t.designation) ? ' open' : ''} data-d="${esc(t.designation)}">
+        <summary>Timeline (${t.timeline.length})</summary>
+        ${t.timeline.slice().reverse().map(e => `<div class="tle"><span class="time">${e.time}</span><span>${esc(e.text)}</span></div>`).join('')}
+      </details>` : ''}</div>`;
   }).join('');
 }
 
@@ -222,8 +237,11 @@ function renderPlan(s) {
       g += `<polyline fill="none" stroke="${c}" stroke-opacity=".45" stroke-width="2" points="${trail.map(([e, n]) => X(e) + ',' + Y(n)).join(' ')}"/>`;
     g += `<circle cx="${X(t.e)}" cy="${Y(t.n)}" r="${Math.max(8, t.sigma_m * k)}" fill="${c}" fill-opacity=".12" stroke="${c}" stroke-dasharray="4 3"/>
           <circle cx="${X(t.e)}" cy="${Y(t.n)}" r="6" fill="${c}"/>
-          <text x="${X(t.e) + 10}" y="${Y(t.n) - 10}" fill="${c}" font-size="12" font-weight="700">Drone ${t.id}${t.fresh ? '' : ' (last estimate)'}</text>
-          <text x="${X(t.e) + 10}" y="${Y(t.n) + 4}" fill="${c}" font-size="11">${t.fresh ? esc(t.seen_by.join(' + ')) : 'coasting'}</text>`;
+          ${(() => {  // near the right edge, put the name on the left of the dot so it isn't cut off
+            const left = X(t.e) > W - 190, lx = left ? X(t.e) - 10 : X(t.e) + 10, a = left ? 'end' : 'start';
+            return `<text x="${lx}" y="${Y(t.n) - 10}" text-anchor="${a}" fill="${c}" font-size="12" font-weight="700">${esc(t.designation || 'Possible')}${t.fresh ? '' : ' (last estimate)'}</text>
+          <text x="${lx}" y="${Y(t.n) + 4}" text-anchor="${a}" fill="${c}" font-size="11">${t.fresh ? esc(t.seen_by.join(' + ')) : 'coasting'}</text>`;
+          })()}`;
   }
   // sensors
   for (const x of s.sensors) {
@@ -297,7 +315,7 @@ function proximity(s) {
   prox = p && p.level !== 'clear' ? { ...p, bands: s.alert_m } : null;
   const el = $('prox');
   el.className = prox ? prox.level : '';
-  el.textContent = prox ? `${prox.level === 'approach' ? 'APPROACHING' : 'CLOSE'}: drone ${prox.track} ${prox.dist_m.toFixed(0)} m from Node ${prox.node}` : '';
+  el.textContent = prox ? `${prox.level === 'approach' ? 'APPROACHING' : 'CLOSE'}: ${prox.name} ${prox.dist_m.toFixed(0)} m from Node ${prox.node}` : '';
   if (prox && !beepTimer) beepLoop();
 }
 
