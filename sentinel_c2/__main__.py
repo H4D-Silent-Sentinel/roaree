@@ -2,6 +2,7 @@
 
   python -m sentinel_c2 --site sites/x.json --serial /dev/cu.usbserial-XXXX [--tracker 192.168.1.30] [--map] [--cot]
   python -m sentinel_c2 ports           # list serial ports (find the base receiver ESP32)
+  python -m sentinel_c2 tak-certs --host <laptop IP> --user alpha   # SSL data packages for TAK phones
 """
 from __future__ import annotations
 
@@ -24,12 +25,7 @@ def cmd_run(a):
     if a.map:
         from cuas.__main__ import _outputs
         _outputs(SimpleNamespace(map=a.map, map_port=a.map_port, cot=None), hub.base)
-    if a.cot:  # CoT to TAK; the hand controller's TAK switch turns it off and on
-        from cuas.cot import CotSender
-        cot, op, frame = CotSender(a.cot), hub.operator, site.frame
-        hub.base.on_track.append(lambda tr: op.tak_out and tr["confirmed"] and cot.track(tr, frame))
-        hub.base.on_node.append(lambda node, s: op.tak_out and node and cot.node(node, s))
-        print(f"cot: sending to {a.cot}")
+    tak = start_tak(a, hub) if (a.tak or a.cot or a.tak_upstream) else None
     hub.start()
     if a.ui:
         from .ui import TrackerControl, _find_visual_tracker, serve
@@ -53,7 +49,96 @@ def cmd_run(a):
     try:
         hub.run_forever(1.0, show)
     except KeyboardInterrupt:
+        if tak:
+            tak.close()
         hub.close()
+
+
+def start_tak(a, hub):
+    """TAK output (see sentinel_c2/tak.py). The hand controller's TAK switch turns it off and on."""
+    from .tak import MESH, TakConfig, TakGateway, TakServer, UdpOut, Upstream, lan_ips
+
+    cfg = TakConfig(affiliation=a.tak_affiliation, ground_hae_m=a.tak_ground_hae, chat=not a.tak_no_chat)
+    outputs, server = [], None
+    if a.tak:
+        tls = None
+        if a.tak_ssl:
+            from .tak_certs import server_context
+            tls = server_context(a.tak_certs)
+        server = TakServer(a.tak_host, tcp_port=None if a.tak_ssl_only else a.tak_port,
+                           tls_port=a.tak_ssl_port if a.tak_ssl else None, tls=tls)
+        if not a.tak_no_mesh:
+            outputs.append(UdpOut(MESH, a.tak_mesh_iface))
+    if a.cot:
+        outputs.append(UdpOut(a.cot, a.tak_mesh_iface))
+    if a.tak_upstream:
+        ctx = None
+        if not a.tak_upstream.startswith("tcp://"):
+            from .tak_certs import client_context
+            ctx = client_context(a.tak_upstream_cert, a.tak_upstream_key, a.tak_upstream_password,
+                                 a.tak_upstream_ca)
+        outputs.append(Upstream(a.tak_upstream, ctx))
+    gw = TakGateway(hub, cfg, outputs, server).start()
+    ip = lan_ips()[0]
+    if server:
+        if not a.tak_ssl_only:
+            print(f"tak: phones add a TAK server {ip} port {a.tak_port}, protocol TCP (no SSL)")
+        if a.tak_ssl:
+            print(f"tak: SSL on {ip}:{a.tak_ssl_port}; give each phone its package from {a.tak_certs}/packages/")
+    for o in outputs:
+        if isinstance(o, UdpOut):
+            print(f"tak: CoT over UDP to {o.addr[0]}:{o.addr[1]}" + (" (ATAK mesh)" if o.addr == ("239.2.3.1", 6969) else ""))
+        elif isinstance(o, Upstream):
+            print(f"tak: forwarding to TAK server {o.url}")
+    return gw
+
+
+def add_tak_args(ap):
+    ap.add_argument("--cot", nargs="?", const="udp://239.2.3.1:6969",
+                    help="send CoT over UDP only (default: ATAK mesh multicast); --tak does more")
+    tak = ap.add_argument_group("TAK (ATAK / iTAK / WinTAK), see sentinel_c2/tak.py")
+    tak.add_argument("--tak", action="store_true",
+                     help="be a TAK server phones connect to (TCP 8087) and send to the ATAK mesh")
+    tak.add_argument("--tak-port", type=int, default=8087)
+    tak.add_argument("--tak-host", default="0.0.0.0", help="interface the TAK server listens on")
+    tak.add_argument("--tak-ssl", action="store_true", help="also serve SSL on 8089 (run `tak-certs` first)")
+    tak.add_argument("--tak-ssl-only", action="store_true", help="with --tak-ssl: no plain TCP port")
+    tak.add_argument("--tak-ssl-port", type=int, default=8089)
+    tak.add_argument("--tak-certs", default="tak-certs", help="folder made by `tak-certs`")
+    tak.add_argument("--tak-no-mesh", action="store_true", help="don't send to the ATAK mesh multicast group")
+    tak.add_argument("--tak-mesh-iface", help="this laptop's IP on the network the phones are on (multicast)")
+    tak.add_argument("--tak-upstream", help="also forward to a TAK server: tcp://host:8087 or tls://host:8089")
+    tak.add_argument("--tak-upstream-cert", help="for tls://: client certificate, .p12 or PEM")
+    tak.add_argument("--tak-upstream-key", help="for a PEM --tak-upstream-cert: its key")
+    tak.add_argument("--tak-upstream-password", help="for a .p12 --tak-upstream-cert")
+    tak.add_argument("--tak-upstream-ca", help="for tls://: the server's trust store (.p12 or PEM)")
+    tak.add_argument("--tak-affiliation", choices=["unknown", "suspect", "hostile"], default="unknown",
+                     help="how a confirmed drone is drawn (default unknown, yellow)")
+    tak.add_argument("--tak-ground-hae", type=float,
+                     help="site ground height above the WGS84 ellipsoid, m (else TAK shows altitude unknown)")
+    tak.add_argument("--tak-no-chat", action="store_true", help="no chat alert when a drone is tracked or lost")
+
+
+def cmd_tak_certs(argv):
+    from .tak import lan_ips
+    from .tak_certs import DEFAULT_DIR, DEFAULT_PASSWORD, make
+
+    ap = argparse.ArgumentParser(prog="sentinel_c2 tak-certs",
+                                 description="Certificates and phone data packages for ROAREE's SSL TAK port.")
+    ap.add_argument("--host", help=f"address phones use to reach this laptop (default: {lan_ips()[0]})")
+    ap.add_argument("--also", action="append", default=[], help="another address the laptop may have (repeatable)")
+    ap.add_argument("--user", action="append", help="one per operator phone (repeatable; default operator1)")
+    ap.add_argument("--port", type=int, default=8089)
+    ap.add_argument("--dir", default=DEFAULT_DIR)
+    ap.add_argument("--password", default=DEFAULT_PASSWORD, help="for the .p12 files in the packages")
+    a = ap.parse_args(argv)
+    out = make(a.dir, a.host or lan_ips()[0], a.user, a.port, a.password, a.also)
+    print(f"certificates in {out['dir']}/ (holds private keys, keep it out of git and off shared drives)")
+    print(f"server certificate valid for: {', '.join(out['hosts'])}")
+    for p in out["packages"]:
+        print(f"  send to the phone: {p}")
+    print("ATAK: open the zip (Import Manager). iTAK: Settings > Network > Servers > + > Upload Server Package.")
+    print(f"then run ROAREE with --tak --tak-ssl")
 
 
 def open_window(url: str):
@@ -81,6 +166,8 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["ports"]:
         return cmd_ports(None)
+    if argv[:1] == ["tak-certs"]:
+        return cmd_tak_certs(argv[1:])
     ap = argparse.ArgumentParser(prog="sentinel_c2", description=__doc__.splitlines()[0],
                                  epilog="`python -m sentinel_c2 ports` lists serial ports.")
     ap.add_argument("--site", required=True, help="sentinel site file (node + camera positions)")
@@ -105,7 +192,7 @@ def main(argv=None):
     ap.add_argument("--tracker-url", default="http://127.0.0.1:8001", help="Visual-Tracker dashboard address")
     ap.add_argument("--map", action="store_true", help="serve sentinel's live map")
     ap.add_argument("--map-port", type=int, default=8080)
-    ap.add_argument("--cot", nargs="?", const="udp://239.2.3.1:6969", help="send CoT to TAK")
+    add_tak_args(ap)
     cmd_run(ap.parse_args(argv))
 
 

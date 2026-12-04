@@ -30,6 +30,8 @@ git clone https://github.com/H4D-Silent-Sentinel/roaree.git && cd roaree
 pip install -e ".[dev]"
 ```
 
+TAK over SSL (`tak-certs`, `--tak-ssl`) also needs `pip install -e ".[tak]"`.
+
 ## Usage
 
 ```sh
@@ -51,8 +53,8 @@ roaree --site path/to/site.json --serial /dev/cu.usbserial-XXXX --ui --open
 | `--ui`, `--ui-port`, `--ui-host` | Serve the dashboard (default 127.0.0.1:8090). `--ui-host 0.0.0.0` exposes it on the network. |
 | `--open` | With `--ui`, open the dashboard in its own window (Chrome or Edge app mode). |
 | `--map`, `--map-port` | Serve the sentinel map (default port 8080). |
-| `--cot [URL]` | Send CoT to TAK (default `udp://239.2.3.1:6969`). |
-| `--record FILE` | Record incoming sensor reports, follower status, and outgoing cues to a new JSONL file. |
+| `--tak` | Put the picture on ATAK / iTAK / WinTAK: ROAREE acts as a TAK server (TCP 8087) and sends to the ATAK mesh. See [TAK](#tak-atak--itak). |
+| `--cot [URL]` | CoT over UDP only (default the ATAK mesh, `udp://239.2.3.1:6969`). |
 | `--visual-tracker DIR`, `--tracker-url URL` | Visual-Tracker checkout and dashboard address for the Camera page. |
 
 The console prints link state, nodes online, tracker and radar status, and confirmed tracks once per second.
@@ -146,14 +148,6 @@ Results (`tests/test_radar.py`, 20 randomized runs, 3 false plots per scan): no 
 
 The controller is reported lost after 2.5 s without a message or when tango reports it unplugged. All changes are written to the event log.
 
-## Follower status and cue pairing
-
-Run Visual-Tracker with `--base HOST --follow-preview CAMERA_ID` (`HOST` is the C2). Add `--follow-cue-track FUSED_ID` to pair that camera track with a fused C2 track. The dashboard shows both IDs. An unpaired camera track is shown as "C2 track unassigned". If either side restarts and assigns a new ID, check the pair again before using it.
-
-Visual reports include follower mode and how long ago the camera last saw the drone. Idle reports go out about once a second while the video loop runs, and immediately when the mode changes. The dashboard marks the camera down after 3 s without a report. Each cue includes the last visual and radar update times and their ages. During a visual loss the preview holds. It shows the paired radar cue while that radar observation is at most 2 s old.
-
-`--record FILE` writes incoming sensor reports, follower status, and outgoing cues as JSONL. Use a new file for each run. Play the timeline back with `python -m sentinel_c2.recording session.jsonl` (`--realtime` keeps the original pace). Playback prints the timeline and transmits nothing. From a Visual-Tracker checkout, `python autonomous_follow.py` simulates an occlusion, a crossing track, radar dropout, and manual takeover.
-
 ## HINT downlink
 
 When a track has a camera or radar update within the last 3 s, ROAREE sends a HINT over LoRa to each node that is not detecting it and either reported that track's rotor frequency in the last 2 min or is within 300 m of the track.
@@ -161,6 +155,55 @@ When a track has a camera or radar update within the last 3 s, ROAREE sends a HI
 A HINT sets the node detector to re-confirm on 3 hits near the given f0 instead of 6 of 8, for 10 s. HINTs repeat every 4 s while needed and expire on the node. A HINT at the wrong frequency, or noise and wind during an active HINT, does not produce a detection (sentinel `tests/test_detector.py`).
 
 Packet: standard 24-byte layout, type 4; `node_id` = target (0xFF = all), `f0` = frequency, `uptime_ms` = hold time. See `cuas/packet.py: make_hint`.
+
+## TAK (ATAK / iTAK)
+
+`--tak` puts ROAREE's picture on operators' phones:
+
+| On the map | What it is |
+|---|---|
+| **UAS 3 · label** | Each confirmed drone track: position, course, speed, ± accuracy ring, which sensors see it, rotor frequency. `(LOST)` while it coasts; removed when the track drops. Unknown (yellow) by default; `--tak-affiliation suspect` or `hostile` to draw it red. |
+| **Node 1 · NE corner**, **Cam post-1**, **Radar r1** | Every sensor, with `(DOWN)`, `(OFF)`, `(HEARING)`, `(SEES DRONE)` or `(CONTACT)` in its name and the dashboard's status sentence in its remarks. |
+| **Chaser chaser-1** | The chaser drone (friendly UAS) where it last reported, pointing where its camera points. |
+| **ROAREE** | The C2, at the site origin, with the current verdict. |
+| Chat | `DRONE TRACKED: UAS 3, 40 m from node 2, moving NE at 5 m/s. Seen by camera post-1 + microphones.` to All Chat Rooms when a track is confirmed, and `DRONE LOST` when it goes quiet. `--tak-no-chat` turns it off. |
+
+The hand controller's TAK switch (`tak_out`) turns all of it off and on.
+
+### Connecting phones
+
+Phones must reach the laptop running ROAREE: the same Wi-Fi, or the laptop on a phone's hotspot. ROAREE prints the address to use.
+
+| Client | How |
+|---|---|
+| **ATAK** on the same Wi-Fi | Nothing to set up: it hears the mesh multicast (239.2.3.1:6969). Some Wi-Fi networks block multicast; then use the server. |
+| **ATAK**, server | Settings → Network Preferences → TAK Servers → Add. Address = the laptop's IP, Advanced → Protocol **TCP**, port **8087**. |
+| **iTAK** | Settings → Network → Servers → + → manual. Address = the laptop's IP, port **8087**, protocol **TCP**. If your iTAK version only offers SSL, use the SSL setup below. |
+
+Phones connected to ROAREE see each other too (positions, markers, chat): it relays between them like a TAK server.
+
+### SSL (8089)
+
+Plain TCP is unencrypted and anyone on the network can connect. For anything beyond a bench test:
+
+```sh
+roaree tak-certs --host 192.168.1.20 --user alpha --user bravo
+roaree --site … --tak --tak-ssl            # add --tak-ssl-only to close the plain TCP port
+```
+
+`tak-certs` makes a CA, a server certificate and one data package per operator in `tak-certs/packages/` (the folder holds private keys: it is git-ignored, keep it off shared drives). Send each operator their zip. ATAK: open it with Import Manager. iTAK: Settings → Network → Servers → + → Upload Server Package. Only phones holding a package can connect. Re-running adds users and keeps the CA. If the laptop's IP changes, re-run with the new `--host` (and `--also` for a second address).
+
+### A real TAK server
+
+`--tak-upstream tcp://host:8087`, or `tls://host:8089` with `--tak-upstream-cert user.p12 --tak-upstream-password … [--tak-upstream-ca truststore.p12]`, forwards everything to a TAK server (TAK Server, OpenTAKServer, FreeTAKServer). Works alongside `--tak` or alone.
+
+### Other options
+
+| Option | Description |
+|---|---|
+| `--tak-port`, `--tak-ssl-port`, `--tak-host` | Ports (8087, 8089) and listening interface (all). |
+| `--tak-no-mesh`, `--tak-mesh-iface IP` | Don't multicast; or pick the network card multicast leaves on (a Mac with Wi-Fi and Ethernet may pick the wrong one). |
+| `--tak-ground-hae M` | Ground height of the site above the WGS84 ellipsoid. Without it TAK shows drone altitude as unknown rather than wrong; the height above ground is in the remarks. |
 
 ## Bench testing
 

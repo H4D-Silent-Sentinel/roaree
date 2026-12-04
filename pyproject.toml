@@ -7,6 +7,7 @@ dependencies = ["sentinel @ git+https://github.com/H4D-Silent-Sentinel/sentinel.
 
 [project.optional-dependencies]
 dev = ["pytest"]
+tak = ["cryptography>=41"]  # only for SSL (roaree tak-certs, --tak-ssl, tls:// upstream)
 
 [project.scripts]
 roaree = "sentinel_c2.__main__:main"
