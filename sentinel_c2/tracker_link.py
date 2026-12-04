@@ -27,6 +27,7 @@ class TrackerPeer:
     msgs: int = 0
     tracks_seen: int = 0  # tracks in its latest report
     up: bool = False
+    follower: dict | None = None
     # where it says it is and points (moving cameras like a chaser report this with every message)
     e: float | None = None
     n: float | None = None
@@ -41,6 +42,7 @@ class TrackerLink:
         self.base, self.cue_port, self.log = base, cue_port, log
         self.static, self.broadcast, self.timeout_s = list(static or []), broadcast, timeout_s
         self.cue_interval_s = cue_interval_s
+        self.record = None
         self.gate = None  # optional: () -> bool; False drops camera reports (operator mute)
         self.peers: dict[tuple[str, str], TrackerPeer] = {}  # (ip, camera src) -> peer
         self._lock = threading.Lock()
@@ -85,6 +87,8 @@ class TrackerLink:
             return
         if not isinstance(m, dict) or m.get("v") != SCHEMA_VERSION or m.get("type") != "visual":
             return
+        if self.record:
+            self.record("visual", m, now)
         src = str(m.get("src", "?"))
         with self._lock:  # any valid visual report counts as a heartbeat, even if we can't use it
             key = (ip, src)  # one machine can run several cameras (e.g. post-1 and a phone as chaser-1)
@@ -92,6 +96,8 @@ class TrackerLink:
             if p is None:
                 p = self.peers[key] = TrackerPeer(ip, first_heard=now)
             p.src, p.last_heard, p.msgs = src, now, p.msgs + 1
+            follower = m.get("follower")
+            p.follower = follower if isinstance(follower, dict) else None
             p.tracks_seen = len(m.get("tracks") or [])
             sen = m.get("sensor") or {}
             try:
@@ -137,7 +143,9 @@ class TrackerLink:
                 pass
         return n
 
-    def push_cues(self, snapshot: list[dict], now: float | None = None) -> int:
+    def push_cues(self, snapshot: list[dict], now: float | None = None, selected: int | None = None) -> int:
+        """Send a cue per confirmed track. The one the operator selected carries "selected": true,
+        so a chaser follows the operator's pick when it has no lock of its own."""
         now = time.time() if now is None else now
         ips, n = self.destinations(), 0
         if not ips:
@@ -146,7 +154,12 @@ class TrackerLink:
             if not tr["confirmed"] or now - self._last_cue.get(tr["id"], 0.0) < self.cue_interval_s:
                 continue
             self._last_cue[tr["id"]] = now
-            n += self._send(make_cue(tr, self.base.site.frame, now), ips)
+            cue = make_cue(tr, self.base.site.frame, now)
+            if selected is not None and tr["id"] == selected:
+                cue = json.dumps({**json.loads(cue), "selected": True}, separators=(",", ":")).encode()
+            if self.record:
+                self.record("cue", json.loads(cue), now)
+            n += self._send(cue, ips)
         return n
 
     def push_status(self, status: dict) -> int:
