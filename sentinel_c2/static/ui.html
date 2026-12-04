@@ -60,7 +60,12 @@
   .ok .tag { color: var(--ok); border-color: rgba(63,185,107,.4); }
   .alert .tag { color: var(--alert); border-color: rgba(255,159,28,.5); }
   .down .tag { color: var(--down); border-color: rgba(229,72,77,.5); }
-  #plan { width: 100%; height: 100%; min-height: 420px; display: block; }
+  /* The plan box has a fixed height and stays in view while the sensor list scrolls. The svg fills
+     the box; its size never depends on what it drew, so redraws can't grow it (they used to, every
+     update, until the drawing slid off the page). */
+  .planbox { position: sticky; top: 12px; align-self: start; height: clamp(420px, calc(100vh - 150px), 820px);
+             display: flex; flex-direction: column; }
+  #plan { flex: 1; min-height: 0; width: 100%; display: block; }
   .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 12px; margin-top: 8px; }
   .legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
   .legend .l-ok::before { background: var(--ok); } .legend .l-alert::before { background: var(--alert); }
@@ -77,7 +82,7 @@
   .ev { display: grid; grid-template-columns: 62px 1fr; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
   .ev .time { color: var(--muted); font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
   .ev.alert .text { color: var(--alert); } .ev.warn .text { color: var(--down); } .ev.ok .text { color: var(--ok); }
-  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } #plan { min-height: 360px; } }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } .planbox { position: static; height: 420px; } }
 </style>
 </head>
 <body>
@@ -107,7 +112,7 @@
     </div>
   </section>
 
-  <section aria-label="Site plan">
+  <section class="planbox" aria-label="Site plan">
     <h2>Site plan <span style="text-transform:none;letter-spacing:0;font-weight:400">· north up</span></h2>
     <svg id="plan" role="img" aria-label="Overhead plan of sensors and drone tracks"></svg>
   </section>
@@ -175,7 +180,8 @@ function renderEvents(ev) {
 }
 
 function renderPlan(s) {
-  const svg = $('plan'), W = svg.clientWidth || 600, H = svg.clientHeight || 420;
+  const svg = $('plan'), box = svg.getBoundingClientRect();
+  const W = Math.round(box.width) || 600, H = Math.round(box.height) || 420;
   const pts = [];
   for (const x of s.sensors) if (x.e != null) pts.push([x.e, x.n]);
   for (const t of s.tracks) { pts.push([t.e, t.n]); for (const p of t.history) pts.push(p); }
