@@ -204,7 +204,12 @@ def summary(hub, now: float | None = None) -> dict:
     health = ("All sensors connected." if not problems else
               f"{len(problems)} sensor{'s' if len(problems) > 1 else ''} not reporting: "
               + ", ".join(s["name"] for s in problems) + ".")
-    return dict(t=now, site=site.name, verdict=verdict, health=health, health_ok=not problems, proximity=proximity,
+    sim = {}
+    if getattr(hub, "buildings", None):  # the city demo: building footprints, and the truth (simulation only)
+        sim["buildings"] = hub.buildings
+    if getattr(hub, "truth", None):
+        sim["truth"] = hub.truth
+    return dict(**sim, t=now, site=site.name, verdict=verdict, health=health, health_ok=not problems, proximity=proximity,
                 alert_m=[ALERT_CLOSE_M, ALERT_NEAR_M, ALERT_FAR_M],
                 sensors=sensors, tracks=tracks, events=list(hub.events.items) if hasattr(hub, "events") else [],
                 hints_sent=len(hub.hints.sent))
