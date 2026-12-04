@@ -24,6 +24,7 @@ class Esp32Link:
         self.rx_packets = self.tx_ok = self.tx_err = self.bad_lines = 0
         self._ser = None
         self.gate = None  # optional: pkt -> bool; False drops the report (operator mute)
+        self.record = None
         self.on_radar = None  # optional: (RadarPacket, rx time) -> None, radar station packets
         self._wlock = threading.Lock()
         self._stop = threading.Event()
@@ -103,6 +104,9 @@ class Esp32Link:
         if not line:
             return
         self.last_rx = time.time()
+        record = getattr(self, "record", None)
+        if record and line.startswith("PKT "):
+            record("esp32", {"line": line}, self.last_rx)
         if line.startswith("TXOK"):
             self.tx_ok += 1
             return

@@ -135,7 +135,11 @@ class Operator:
         elif name == "track_select":
             ids = [t["id"] for t in self.hub.snap]
             self.track = _cycle(ids, self.track, int(value))
-            self._note(now, "info", f"Drone {self.track} selected." if self.track is not None else "No tracks to select.")
+            self._note(now, "info", f"{self._name(self.track)} selected." if self.track is not None else "No tracks to select.")
+
+    def _name(self, fused_id: int) -> str:
+        book = getattr(self.hub, "book", None)
+        return (book.designation(fused_id) if book else None) or f"Possible drone (track {fused_id})"
 
     def _note(self, now: float, level: str, text: str) -> None:
         self.log(f"operator: {text}")
@@ -153,7 +157,7 @@ class Operator:
                 parts = [f"Muted: {', '.join(sorted(self.muted))}." if self.muted else "No sensors muted.",
                          f"Ignored nodes: {', '.join(map(str, sorted(self.ignored)))}." if self.ignored else "",
                          f"Node {self.node} selected." if self.node is not None else "",
-                         f"Drone {self.track} selected." if self.track is not None else "",
+                         f"{self._name(self.track)} selected." if self.track is not None else "",
                          "TAK output on." if self.tak_out else "TAK output off."]
                 st, text = "ok", " ".join(p for p in parts if p)
             return dict(kind="operator", id="operator", name="Tango 2", label=self.src or "", status=st, text=text,

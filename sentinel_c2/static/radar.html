@@ -138,7 +138,7 @@ function draw() {
     const [x, y] = pos(t.az, t.gr), c = t.confirmed ? '#ff9f1c' : '#c9a465';
     ctx.strokeStyle = c; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(x, y - 9); ctx.lineTo(x + 9, y); ctx.lineTo(x, y + 9); ctx.lineTo(x - 9, y); ctx.closePath(); ctx.stroke();
-    ctx.fillStyle = c; ctx.font = 'bold 12px system-ui'; ctx.fillText(`Drone ${t.id}`, x + 12, y + 4);
+    ctx.fillStyle = c; ctx.font = 'bold 12px system-ui'; ctx.fillText(t.name || `Possible (track ${t.id})`, x + 12, y + 4);
   }
   ctx.restore();
   // rim, north, radar
@@ -164,7 +164,7 @@ function side() {
                 ['Drones tracked by the C2', conf.length], ['Blocked sectors', rad.shadows.length || 'none'],
                 ['Max range', rad.max_range_m ? rad.max_range_m + ' m' : 'not reported']];
   $('now').innerHTML = rows.map(([k, v]) => `<div class="row"><span>${k}</span><b>${v}</b></div>`).join('') +
-    conf.map(t => `<div class="note">Drone ${t.id}: ${Math.round(t.gr)} m at ${Math.round(t.az)}°, ±${Math.round(t.sigma_m)} m · ${t.by.join(' + ')}</div>`).join('');
+    conf.map(t => `<div class="note">${t.name || 'Possible drone'}: ${Math.round(t.gr)} m at ${Math.round(t.az)}°, ±${Math.round(t.sigma_m)} m · ${t.by.join(' + ')}</div>`).join('');
 }
 
 function show(d) {

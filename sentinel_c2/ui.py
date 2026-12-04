@@ -29,6 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 
 from cuas.base import NODE_STALE_S
+from cuas.visual import sensor_last_seen
 
 FRESH_S = 5.0  # a sensor counts as "seeing it now" if it updated the track this recently
 COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
@@ -116,6 +117,17 @@ def summary(hub, now: float | None = None) -> dict:
             st, text = "ok", "Connected, nothing in view."
         if p is not None and p.up and p.yaw is not None:
             text += f" Pointing {p.yaw:.0f}°" + (" (moving)." if mobile else ".")
+        if p is not None and p.up and p.follower:
+            follower = p.follower
+            mode = follower.get("mode", "?")
+            camera_id = follower.get("camera_track_id")
+            fused_id = follower.get("fused_track_id")
+            association = "C2 track unassigned" if fused_id is None else f"paired with C2 track {fused_id}"
+            age = follower.get("visual_age_s")
+            sighting = "no recent camera sighting"
+            if isinstance(age, (int, float)) and math.isfinite(age) and age >= 0:
+                sighting = f"camera saw the drone {age + max(0.0, now - p.last_heard):.1f} s ago"
+            text += f" Follower preview {mode}, camera track {camera_id}, {association}, {sighting}."
         sensors.append(dict(kind="camera", id=f"cam-{cid}", name=f"Camera {cid}",
                             label=(cam.label if cam and cam.label else ""), status=st, text=text, e=e, n=n,
                             yaw=p.yaw if p is not None and p.up else None,
@@ -152,7 +164,15 @@ def summary(hub, now: float | None = None) -> dict:
         fresh = sorted(source_name(s) for s, t in srcs.items() if now - t <= FRESH_S)
         speed = math.hypot(tr["ve"], tr["vn"])
         heading = COMPASS[int(((math.degrees(math.atan2(tr["ve"], tr["vn"])) % 360) + 22.5) // 45) % 8]
-        tracks.append(dict(id=tr["id"], confirmed=tr["confirmed"], fresh=bool(fresh), e=tr["e"], n=tr["n"], sigma_m=tr["sigma_m"],
+        seen = sensor_last_seen(srcs)
+        sensor_ages_s = {name: None if stamp is None else max(0, now - stamp)
+                         for name, stamp in seen.items()}
+        rec = hub.book.record(tr["id"]) if getattr(hub, "book", None) else None
+        desig = rec["designation"] if rec else None
+        tracks.append(dict(designation=desig, name=desig or f"Possible drone (track {tr['id']})",
+                           first_seen_text=rec["first_seen_text"] if rec else None,
+                           timeline=rec["timeline"] if rec else [], reacquired=rec["reacquired"] if rec else 0,
+                           sensor_ages_s=sensor_ages_s, id=tr["id"], confirmed=tr["confirmed"], fresh=bool(fresh), e=tr["e"], n=tr["n"], sigma_m=tr["sigma_m"],
                            speed_mps=speed, heading=heading if speed >= 0.5 else None, seen_by=fresh,
                            ever_by=sorted(source_name(s) for s in srcs), last_s=tr["coast_s"], label=tr["label"],
                            f0=tr["f0"], selected=op is not None and op.track == tr["id"], history=[(round(e, 1), round(n, 1)) for e, n in tr["history"]]))
@@ -166,7 +186,7 @@ def summary(hub, now: float | None = None) -> dict:
         for nid, node in site.nodes.items():
             d = math.hypot(t["e"] - node.e, t["n"] - node.n)
             if proximity is None or d < proximity["dist_m"]:
-                proximity = dict(dist_m=round(d, 1), node=nid, track=t["id"], confirmed=t["confirmed"],
+                proximity = dict(dist_m=round(d, 1), node=nid, track=t["id"], name=t["name"], confirmed=t["confirmed"],
                                  level=("inside" if d <= ALERT_CLOSE_M else "close" if d <= ALERT_NEAR_M
                                         else "approach" if d <= ALERT_FAR_M else "clear"))
 
@@ -180,7 +200,7 @@ def summary(hub, now: float | None = None) -> dict:
     elif lost:
         t = min(lost, key=lambda t: t["last_s"])
         verdict = dict(level="warn", title="DRONE LOST",
-                       text=f"No sensor has seen drone {t['id']} for {t['last_s']:.0f} s. Last estimate shown on the plan.")
+                       text=f"No sensor has seen {t['name']} for {t['last_s']:.0f} s. Last estimate shown on the plan.")
     elif tracks:
         verdict = dict(level="warn", title="POSSIBLE DRONE",
                        text="A sensor picked something up. Waiting for a second report to confirm.")
@@ -189,7 +209,12 @@ def summary(hub, now: float | None = None) -> dict:
     health = ("All sensors connected." if not problems else
               f"{len(problems)} sensor{'s' if len(problems) > 1 else ''} not reporting: "
               + ", ".join(s["name"] for s in problems) + ".")
-    return dict(t=now, site=site.name, verdict=verdict, health=health, health_ok=not problems, proximity=proximity,
+    sim = {}
+    if getattr(hub, "buildings", None):  # the city demo: building footprints, and the truth (simulation only)
+        sim["buildings"] = hub.buildings
+    if getattr(hub, "truth", None):
+        sim["truth"] = hub.truth
+    return dict(**sim, t=now, site=site.name, verdict=verdict, health=health, health_ok=not problems, proximity=proximity,
                 alert_m=[ALERT_CLOSE_M, ALERT_NEAR_M, ALERT_FAR_M],
                 sensors=sensors, tracks=tracks, events=list(hub.events.items) if hasattr(hub, "events") else [],
                 hints_sent=len(hub.hints.sent))
@@ -199,7 +224,7 @@ def _track_sentence(t: dict) -> str:
     who = " + ".join(t["seen_by"]) if t["seen_by"] else "no sensor right now (estimating)"
     move = f", moving {t['heading']} at {t['speed_mps']:.0f} m/s" if t["heading"] else ", hovering"
     tag = f" ({t['label']})" if t.get("label") else ""
-    return f"Drone {t['id']}{tag} seen by {who}, position ±{t['sigma_m']:.0f} m{move}"
+    return f"{t['name']}{tag} seen by {who}, position ±{t['sigma_m']:.0f} m{move}"
 
 
 class EventLog:
@@ -232,16 +257,31 @@ class EventLog:
                     self.add(t, "alert", f"{x['name']} hears a drone.")
                 elif x["kind"] == "node" and o["status"] == "alert" and x["status"] == "ok":
                     self.add(t, "info", f"{x['name']} lost the sound.")
-            was = {x["id"]: x for x in prev["tracks"] if x["confirmed"] and x["fresh"]}
-            now_ = {x["id"]: x for x in s["tracks"] if x["confirmed"] and x["fresh"]}
-            gone = {x["id"] for x in s["tracks"]}
-            for i in now_.keys() - was.keys():
-                self.add(t, "alert", f"Drone {i} tracked, seen by {' + '.join(now_[i]['seen_by']) or 'sensors'}.")
-            for i in was.keys() - now_.keys():
-                self.add(t, "warn" if i in gone else "info",
-                         f"Drone {i}: lost contact, estimating." if i in gone else f"Drone {i} dropped.")
+            def held(tracks):  # designated drones a sensor sees right now
+                return {x["designation"]: x for x in tracks if x.get("designation") and x["confirmed"] and x["fresh"]}
+            was, now_ = held(prev["tracks"]), held(s["tracks"])
+            shown_before = {x["designation"] for x in prev["tracks"] if x.get("designation")}
+            shown_now = {x["designation"] for x in s["tracks"] if x.get("designation")}
+            for d in sorted(now_.keys() - was.keys()):
+                x = now_[d]
+                who = " + ".join(x["seen_by"]) or "sensors"
+                last = x["timeline"][-1]["text"] if x.get("timeline") else ""
+                if d in shown_before:
+                    self.add(t, "alert", f"{d}: contact regained, seen by {who}.")
+                elif last.startswith("Reacquired"):
+                    self.add(t, "alert", f"{d} reacquired: {last[len('Reacquired '):]}")
+                else:
+                    tag = f" ({x['label']})" if x.get("label") else ""
+                    self.add(t, "alert", f"{d}{tag} tracked, seen by {who}.")
+            for d in sorted(was.keys() - now_.keys()):
+                self.add(t, "warn" if d in shown_now else "info",
+                         f"{d}: lost contact, estimating." if d in shown_now
+                         else f"{d} dropped; it keeps its name if it comes back.")
+            for d in sorted(shown_before - shown_now - was.keys()):  # was already lost, now dropped
+                self.add(t, "info", f"{d} dropped; it keeps its name if it comes back.")
         for h in hint_list[self._hints:]:
-            self.add(h.t, "info", f"Re-cued Node {h.node_id} to listen for drone {h.track_id} "
+            name = next((x["name"] for x in s["tracks"] if x["id"] == h.track_id), f"track {h.track_id}")
+            self.add(h.t, "info", f"Re-cued Node {h.node_id} to listen for {name} "
                                   f"({'it lost the sound' if h.reason == 'lost' else 'drone is nearby'})"
                                   + ("" if h.delivered else " — NOT SENT, receiver unplugged") + ".")
         self._hints = len(hint_list)
@@ -263,7 +303,8 @@ def radar_view(hub, now: float | None = None, window_s: float = 12.0) -> dict:
         tracks = []
         for t in snap:
             de, dn = t["e"] - r.get("e", 0.0), t["n"] - r.get("n", 0.0)
-            tracks.append(dict(id=t["id"], confirmed=t["confirmed"], az=math.degrees(math.atan2(de, dn)) % 360,
+            tracks.append(dict(id=t["id"], name=hub.book.designation(t["id"]) if getattr(hub, "book", None) else None,
+                               confirmed=t["confirmed"], az=math.degrees(math.atan2(de, dn)) % 360,
                                gr=math.hypot(de, dn), sigma_m=t["sigma_m"],
                                by=sorted(source_name(s) for s in t["sources"])))
         out.append(dict(src=src, up=r["up"], last_heard_s=now - r["last_heard"], plots=plots, tracks=tracks,

@@ -18,6 +18,8 @@ from .hints import HintConfig, HintPolicy
 from .operator import OPERATOR_PORT, Operator
 from .radar import RADAR_PORT, RadarLink
 from .radar_lora import LoRaRadar
+from .designations import TrackBook
+from .recording import Recording
 from .ui import EventLog, summary
 from .tracker_link import TrackerLink
 
@@ -29,7 +31,8 @@ class Hub:
     def __init__(self, site: Site, serial_port: str | None = None, trackers: list[str] | None = None,
                  visual_port: int = 47010, cue_port: int = 47011, broadcast: str | None = "255.255.255.255",
                  hint_cfg: HintConfig | None = None, hints_enabled: bool = True,
-                 radar_port: int | None = RADAR_PORT, operator_port: int | None = OPERATOR_PORT, log=print):
+                 radar_port: int | None = RADAR_PORT, operator_port: int | None = OPERATOR_PORT, log=print,
+                 record_path: str | None = None, designations_state: str | None = None):
         self.log = log
         self.base = Base(site)
         self.esp = Esp32Link(serial_port, self.base, log=log) if serial_port else None
@@ -39,6 +42,7 @@ class Hub:
         self.hints = HintPolicy(self.base, self._send_hint, hint_cfg, log=log)
         self.hints_enabled = hints_enabled
         self.events = EventLog()
+        self.book = TrackBook(designations_state, log=log)  # UAS-007 names + per-track timelines
         self.operator = Operator(self, operator_port, log=log)
         if self.esp:
             self.esp.gate = self.operator.accepts_packet
@@ -47,6 +51,11 @@ class Hub:
             self.radar.gate = lambda: self.operator.accepts("radar")
             if self.esp:
                 self.esp.on_radar = LoRaRadar(self.radar, self.base.site, log=log).on_packet
+        self.recording = Recording(record_path, log) if record_path else None
+        if self.recording:
+            for link in (self.trackers, self.radar, self.esp):
+                if link is not None:
+                    link.record = self.recording.write
         self.seq = 0
         self.snap: list[dict] = []
         self.version = 0  # bumps on every fusion cycle; the dashboard streams on change
@@ -71,6 +80,8 @@ class Hub:
         if self.radar:
             self.radar.close()
         self.operator.close()
+        if self.recording:
+            self.recording.close()
 
     def status(self, snap: list[dict], now: float) -> dict:
         with self.base.lock:
@@ -88,8 +99,11 @@ class Hub:
         """Fuse new reports into tracks and cue the cameras. Called on data arrival."""
         now = time.time() if now is None else now
         snap = self.base.step(now)
+        self.book.update(snap, now, self.operator.track)
+        for tr in snap:
+            tr["designation"] = self.book.designation(tr["id"])
         self.trackers.check_health(now)
-        self.trackers.push_cues(snap, now)
+        self.trackers.push_cues(snap, now, selected=self.operator.track)
         self.snap = snap
         with self._cv:
             self.version += 1
