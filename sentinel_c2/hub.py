@@ -98,7 +98,7 @@ class Hub:
         now = time.time() if now is None else now
         snap = self.base.step(now)
         self.trackers.check_health(now)
-        self.trackers.push_cues(snap, now)
+        self.trackers.push_cues(snap, now, selected=self.operator.track)
         self.snap = snap
         with self._cv:
             self.version += 1

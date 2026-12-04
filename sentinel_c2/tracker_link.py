@@ -143,7 +143,9 @@ class TrackerLink:
                 pass
         return n
 
-    def push_cues(self, snapshot: list[dict], now: float | None = None) -> int:
+    def push_cues(self, snapshot: list[dict], now: float | None = None, selected: int | None = None) -> int:
+        """Send a cue per confirmed track. The one the operator selected carries "selected": true,
+        so a chaser follows the operator's pick when it has no lock of its own."""
         now = time.time() if now is None else now
         ips, n = self.destinations(), 0
         if not ips:
@@ -153,6 +155,8 @@ class TrackerLink:
                 continue
             self._last_cue[tr["id"]] = now
             cue = make_cue(tr, self.base.site.frame, now)
+            if selected is not None and tr["id"] == selected:
+                cue = json.dumps({**json.loads(cue), "selected": True}, separators=(",", ":")).encode()
             if self.record:
                 self.record("cue", json.loads(cue), now)
             n += self._send(cue, ips)
