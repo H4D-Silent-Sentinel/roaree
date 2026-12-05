@@ -96,6 +96,7 @@ class RadarLink:
         self.radars: dict[str, dict] = {}  # src -> {"ip", "last_heard", "msgs", "plots", "up"}
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self.record = None
         self.gate = None  # optional: () -> bool; False keeps radar out of fusion (operator mute)
         self._streak: dict[str, dict] = {}  # src -> {radar track id: consecutive reports}
         self.plots: dict[str, deque] = {}  # src -> recent plots, for the radar scope
@@ -136,6 +137,8 @@ class RadarLink:
         except (ValueError, KeyError, TypeError) as e:
             self.log(f"radar: bad message from {ip}: {e}")
             return 0
+        if self.record:
+            self.record("radar", m, now)
         with self._lock:
             r = self.radars.setdefault(src, {"ip": ip, "last_heard": 0.0, "msgs": 0, "plots": 0, "up": False})
             r.update(ip=ip, last_heard=now, msgs=r["msgs"] + 1, plots=len(obs), e=e, n=n,

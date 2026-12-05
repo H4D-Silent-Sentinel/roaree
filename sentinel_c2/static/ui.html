@@ -155,11 +155,14 @@ function renderTracks(tracks) {
   $('tracks').innerHTML = tracks.map(t => {
     const who = t.seen_by.length ? t.seen_by.join(' + ') : `nobody right now (last seen ${t.last_s.toFixed(0)} s ago, estimating)`;
     const move = t.heading ? `moving <b>${t.heading}</b> at <b>${t.speed_mps.toFixed(0)} m/s</b>` : 'hovering';
+    const ages = Object.entries(t.sensor_ages_s || {}).map(([sensor, age]) =>
+      age == null ? sensor + ' unavailable' : sensor + ' ' + age.toFixed(1) + ' s ago').join(' · ');
     const tag = !t.confirmed ? 'possible' : t.fresh ? 'tracked' : 'lost contact';
     return `<div class="track ${t.confirmed && t.fresh ? 'confirmed' : ''}${t.selected ? ' selected' : ''}" style="${t.confirmed && !t.fresh ? 'opacity:.7' : ''}">
       <div class="head"><span>Drone ${t.id}${t.label ? ' · ' + esc(t.label) : ''}</span>
         <span class="tag">${tag}</span></div>
       <div class="line">Seen by <b>${esc(who)}</b></div>
+      <div class="line">${esc(ages)}</div>
       <div class="line">Position within <b>±${t.sigma_m.toFixed(0)} m</b>, ${move}</div>
       ${t.f0 ? `<div class="line">Rotor sound ${t.f0.toFixed(0)} Hz</div>` : ''}</div>`;
   }).join('');
@@ -176,6 +179,7 @@ function renderPlan(s) {
   const pts = [];
   for (const x of s.sensors) if (x.e != null) pts.push([x.e, x.n]);
   for (const t of s.tracks) { pts.push([t.e, t.n]); for (const p of t.history) pts.push(p); }
+  for (const b of s.buildings || []) { pts.push([b[0], b[1]]); pts.push([b[2], b[3]]); }
   if (!pts.length) { svg.innerHTML = `<text x="${W/2}" y="${H/2}" fill="#8d9ba6" text-anchor="middle">No sensor positions yet</text>`; return; }
   let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
   for (const [e, n] of pts) { x0 = Math.min(x0, e); x1 = Math.max(x1, e); y0 = Math.min(y0, n); y1 = Math.max(y1, n); }
@@ -191,6 +195,19 @@ function renderPlan(s) {
         <text x="16" y="${H-22}" stroke="none">${nice} m</text>
         <text x="${W-18}" y="22" text-anchor="middle" stroke="none" font-weight="700">N</text>
         <path d="M${W-18},28 l-5,12 h10 z" stroke="none"/></g>`;
+  // buildings (city demo), darker = taller
+  const hmax = Math.max(1, ...(s.buildings || []).map(b => b[4]));
+  for (const [bx0, by0, bx1, by1, bh] of s.buildings || []) {
+    const sh = Math.round(60 - 28 * bh / hmax);
+    g += `<rect x="${X(bx0)}" y="${Y(by1)}" width="${(bx1 - bx0) * k}" height="${(by1 - by0) * k}" fill="hsl(205 12% ${sh / 2.2}%)" stroke="#3a4650"/>
+          <text x="${X((bx0 + bx1) / 2)}" y="${Y((by0 + by1) / 2) + 4}" fill="#6f7d88" font-size="10" text-anchor="middle">${Math.round(bh)} m</text>`;
+  }
+  // true position: simulation only, so the audience can see what the sensors are chasing
+  if (s.truth) {
+    const tx = X(s.truth.e), ty = Y(s.truth.n);
+    g += `<g stroke="#ff6b6b" stroke-width="2"><line x1="${tx-6}" y1="${ty-6}" x2="${tx+6}" y2="${ty+6}"/><line x1="${tx-6}" y1="${ty+6}" x2="${tx+6}" y2="${ty-6}"/></g>
+          <text x="${tx + 9}" y="${ty + 16}" fill="#ff6b6b" font-size="11">${s.truth.landed ? 'landed here (truth, sim only)' : 'true position (sim only)'}</text>`;
+  }
   // tracks
   for (const t of s.tracks) {
     const c = t.confirmed && t.fresh ? 'var(--track)' : '#8d9ba6';
@@ -199,7 +216,8 @@ function renderPlan(s) {
       g += `<polyline fill="none" stroke="${c}" stroke-opacity=".45" stroke-width="2" points="${trail.map(([e, n]) => X(e) + ',' + Y(n)).join(' ')}"/>`;
     g += `<circle cx="${X(t.e)}" cy="${Y(t.n)}" r="${Math.max(8, t.sigma_m * k)}" fill="${c}" fill-opacity=".12" stroke="${c}" stroke-dasharray="4 3"/>
           <circle cx="${X(t.e)}" cy="${Y(t.n)}" r="6" fill="${c}"/>
-          <text x="${X(t.e) + 10}" y="${Y(t.n) - 10}" fill="${c}" font-size="12" font-weight="700">Drone ${t.id}${t.fresh ? '' : ' (last estimate)'}</text>`;
+          <text x="${X(t.e) + 10}" y="${Y(t.n) - 10}" fill="${c}" font-size="12" font-weight="700">Drone ${t.id}${t.fresh ? '' : ' (last estimate)'}</text>
+          <text x="${X(t.e) + 10}" y="${Y(t.n) + 4}" fill="${c}" font-size="11">${t.fresh ? esc(t.seen_by.join(' + ')) : 'coasting'}</text>`;
   }
   // sensors
   for (const x of s.sensors) {

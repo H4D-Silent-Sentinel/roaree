@@ -52,6 +52,7 @@ roaree --site path/to/site.json --serial /dev/cu.usbserial-XXXX --ui --open
 | `--open` | With `--ui`, open the dashboard in its own window (Chrome or Edge app mode). |
 | `--map`, `--map-port` | Serve the sentinel map (default port 8080). |
 | `--cot [URL]` | Send CoT to TAK (default `udp://239.2.3.1:6969`). |
+| `--record FILE` | Record incoming sensor reports, follower status, and outgoing cues to a new JSONL file. |
 | `--visual-tracker DIR`, `--tracker-url URL` | Visual-Tracker checkout and dashboard address for the Camera page. |
 
 The console prints link state, nodes online, tracker and radar status, and confirmed tracks once per second.
@@ -144,6 +145,14 @@ Results (`tests/test_radar.py`, 20 randomized runs, 3 false plots per scan): no 
 | `track_select` | Select a track on the dashboard. |
 
 The controller is reported lost after 2.5 s without a message or when tango reports it unplugged. All changes are written to the event log.
+
+## Follower status and cue pairing
+
+Run Visual-Tracker with `--base HOST --follow-preview CAMERA_ID` (`HOST` is the C2). Add `--follow-cue-track FUSED_ID` to pair that camera track with a fused C2 track. The dashboard shows both IDs. An unpaired camera track is shown as "C2 track unassigned". If either side restarts and assigns a new ID, check the pair again before using it.
+
+Visual reports include follower mode and how long ago the camera last saw the drone. Idle reports go out about once a second while the video loop runs, and immediately when the mode changes. The dashboard marks the camera down after 3 s without a report. Each cue includes the last visual and radar update times and their ages. During a visual loss the preview holds. It shows the paired radar cue while that radar observation is at most 2 s old.
+
+`--record FILE` writes incoming sensor reports, follower status, and outgoing cues as JSONL. Use a new file for each run. Play the timeline back with `python -m sentinel_c2.recording session.jsonl` (`--realtime` keeps the original pace). Playback prints the timeline and transmits nothing. From a Visual-Tracker checkout, `python autonomous_follow.py` simulates an occlusion, a crossing track, radar dropout, and manual takeover.
 
 ## HINT downlink
 
