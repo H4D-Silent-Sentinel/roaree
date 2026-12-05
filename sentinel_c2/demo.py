@@ -140,7 +140,7 @@ def run_sensors(site, rx: FakeReceiver, visual_port: int, radar_port: int, shado
 def main(argv=None):
     from cuas.config import Site
 
-    from .__main__ import open_window
+    from .__main__ import add_tak_args, open_window, start_tak
     from .hub import Hub
     from .ui import serve
 
@@ -152,6 +152,7 @@ def main(argv=None):
                     help="radar building shadow (default 270:340:120)")
     ap.add_argument("--radar-at", default="0,-120", help="radar position e,n in metres")
     ap.add_argument("--once", action="store_true", help="fly the path once instead of looping")
+    add_tak_args(ap)
     a = ap.parse_args(argv)
     if not a.site:
         ap.error("--site is required (couldn't find ../sentinel/sites/example_intersection.json)")
@@ -161,6 +162,7 @@ def main(argv=None):
     hub = Hub(site, serial_port=rx.path, broadcast=None, log=lambda m: print(time.strftime("%H:%M:%S"), m, flush=True))
     hub.start()
     serve(hub, port=a.ui_port)
+    tak = start_tak(a, hub) if (a.tak or a.cot or a.tak_upstream) else None
     stop = threading.Event()
     threading.Thread(target=run_sensors, daemon=True, name="sim", args=(
         site, rx, hub.trackers.visual_port, hub.radar.port, a.shadow or ["270:340:120"],
@@ -173,6 +175,8 @@ def main(argv=None):
         hub.run_forever(1.0)
     except KeyboardInterrupt:
         stop.set()
+        if tak:
+            tak.close()
         hub.close()
 
 
