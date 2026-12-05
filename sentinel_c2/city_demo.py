@@ -204,7 +204,7 @@ def run_sensors(world: dict, site, rx, truth: Truth, visual_port: int, radar_por
 def main(argv=None):
     from cuas.config import Site
 
-    from .__main__ import open_window
+    from .__main__ import add_tak_args, open_window, start_tak
     from .demo import FakeReceiver
     from .hub import Hub
     from .ui import serve
@@ -218,7 +218,7 @@ def main(argv=None):
     ap.add_argument("--radar-port", type=int, default=47012)
     ap.add_argument("--operator-port", type=int, default=47013, help="hand controller (tango run)")
     ap.add_argument("--no-open", action="store_true", help="don't open a window")
-    ap.add_argument("--cot", nargs="?", const="udp://239.2.3.1:6969", help="also send CoT to TAK")
+    add_tak_args(ap)  # --tak (ATAK/iTAK server + mesh), --tak-ssl, --cot, upstream: same as the live C2
     a = ap.parse_args(argv)
 
     world = json.loads(open(a.world).read())
@@ -232,12 +232,7 @@ def main(argv=None):
               log=lambda m: print(time.strftime("%H:%M:%S"), m, flush=True))
     hub.buildings = world["boxes"]
     hub.truth = None
-    if a.cot:  # same wiring as the live C2: confirmed tracks to TAK, the hand controller can mute it
-        from cuas.cot import CotSender
-        cot, op = CotSender(a.cot), hub.operator
-        hub.base.on_track.append(lambda tr: op.tak_out and tr["confirmed"] and cot.track(tr, site.frame))
-        hub.base.on_node.append(lambda node, s: op.tak_out and node and cot.node(node, s))
-        print(f"cot: sending to {a.cot}")
+    tak = start_tak(a, hub) if (a.tak or a.cot or a.tak_upstream) else None
     hub.start()
     serve(hub, port=a.ui_port)
     truth = Truth(a.truth_port)
@@ -253,6 +248,8 @@ def main(argv=None):
         hub.run_forever(1.0)
     except KeyboardInterrupt:
         stop.set()
+        if tak:
+            tak.close()
         hub.close()
 
 
